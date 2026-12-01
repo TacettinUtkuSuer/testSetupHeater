@@ -186,3 +186,43 @@ tbody tr.rejected td { color: var(--muted); }
   }
   .inputs { position: static; }
 }
+
+/* Sayfa gezintisi */
+.nav { display: flex; gap: 4px; margin-bottom: 8px; flex-wrap: wrap; }
+.nav a {
+  padding: 4px 12px;
+  border-radius: 6px;
+  color: var(--muted);
+  text-decoration: none;
+  font-size: 13px;
+  border: 1px solid transparent;
+}
+.nav a:hover { color: var(--accent); }
+.nav a[aria-current="page"] { color: var(--accent); background: var(--accent-soft); border-color: var(--line); }
+
+/* Seçim kutuları */
+.field select {
+  width: 100%;
+  margin-top: 3px;
+  padding: 6px 8px;
+  font: inherit;
+  color: var(--ink);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+
+/* İlerleme */
+.progress { height: 4px; background: var(--line); border-radius: 2px; overflow: hidden; margin-top: 8px; }
+.progress > div { height: 100%; width: 0; background: var(--accent); transition: width .2s; }
+.progress[hidden] { display: none; }
+
+/* Görünüm seçici */
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.seg button { border: 0; border-radius: 0; }
+.seg button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+
+.note { color: var(--muted); font-size: 12px; margin: 10px 0 0; }
+.sub-table { margin-top: 14px; }
+.sub-table h3 { font-size: 13px; margin: 0 0 6px; }
+.sub-table td, .sub-table th { padding: 4px 8px; font-size: 12px; cursor: default; }
