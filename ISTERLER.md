@@ -116,4 +116,12 @@ Tarama ızgarası: D_p = 2R + 1'den başlayıp 0.5 mm adımla D_p,max'a kadar. s
 - [x] CSV, SVG, PNG ve JSON dışa aktarımları dosya üretiyor.
 - [x] Paylaşılan URL aynı parametreleri açıyor.
 
+## Sürüm 2 – Otomatik yerleşim (kullanıcı geri bildirimi)
+
+- Delik deseni serbest; araç bulur. Bacaklar tek daire yerine kesiti dolduran ızgarada.
+- Büküm R'leri karışık kullanılabilir. Bacak sayısı serbest (çift). Eleman sayısı 3'ün katı.
+- Önemli olan: dışarı çıkan uçlar arası mesafe (s_kaynak) ve 3B girişim olmaması.
+  Kovan içindeki bükümlerin birbirine yakınlığı önemli değil; üstten geçebilirler.
+- Renkler faz: L1/L2/L3.
+
 Sonraki sürüm için açık bırakılanlar: terminallerin eksenel kademelenmesi (farklı uç boyları), helis geometri, 3D önizleme.
