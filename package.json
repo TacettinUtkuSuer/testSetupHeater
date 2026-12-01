@@ -1,0 +1,6 @@
+{
+  "name": "isitici-yerlesim",
+  "private": true,
+  "type": "module",
+  "scripts": { "test": "node --test" }
+}
