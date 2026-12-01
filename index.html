@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Isıtıcı Yerleşim Aracı</title>
+  <meta name="description" content="3 fazlı U bükümlü boru ısıtıcı bacak ve terminal yerleşimi için üretilebilirlik taraması.">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <h1>Isıtıcı Yerleşim Aracı</h1>
+    <p class="sub">3 fazlı, U bükümlü boru ısıtıcı · bacak ve terminal yerleşimi · yalnızca geometri ve üretilebilirlik · birimler mm</p>
+  </header>
+
+  <main class="layout">
+    <aside class="panel inputs" aria-label="Girdiler">
+      <h2>Girdiler</h2>
+      <form id="form" novalidate autocomplete="off"></form>
+      <div class="actions">
+        <button type="button" id="btn-reset">Varsayılanlara dön</button>
+        <button type="button" id="btn-json-save">Parametreleri kaydet (JSON)</button>
+        <label class="btn" for="file-json">Parametre yükle (JSON)</label>
+        <input type="file" id="file-json" accept="application/json,.json" hidden>
+        <button type="button" id="btn-link">Linki kopyala</button>
+      </div>
+      <p id="status-msg" class="status" role="status" aria-live="polite"></p>
+    </aside>
+
+    <section class="panel drawing" aria-label="Üstten görünüş">
+      <div class="panel-head">
+        <h2>Üstten görünüş</h2>
+        <div class="btn-row">
+          <button type="button" id="btn-svg">SVG indir</button>
+          <button type="button" id="btn-png">PNG indir</button>
+        </div>
+      </div>
+      <div id="svg-host" class="svg-host"></div>
+      <dl id="detail" class="detail"></dl>
+    </section>
+
+    <section class="panel results" aria-label="Sonuçlar">
+      <div class="panel-head">
+        <h2>Sonuçlar <span id="count" class="count"></span></h2>
+        <div class="btn-row">
+          <label class="check"><input type="checkbox" id="show-rejected"> Elenenleri göster</label>
+          <button type="button" id="btn-csv">CSV indir</button>
+        </div>
+      </div>
+      <div id="empty" class="empty" hidden></div>
+      <div class="table-wrap">
+        <table id="table">
+          <thead></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <script type="module" src="js/ui.js"></script>
+</body>
+</html>
