@@ -1,7 +1,8 @@
 // 120° simetrik otomatik yerleşim arayüzü: girdiler, sürekli optimizasyon (Web Worker), sıralama, çizim.
 import {
-  SYM_DEFAULTS, W, validateSym, symGridSpecs, buildSymGrid, optimizeSym, describeSym, CENTER_NAMES,
+  SYM_DEFAULTS, W, validateSym, symGridSpecs, buildSymGrid, describeSym, evaluateSym, CENTER_NAMES,
 } from './sym-core.js';
+import { runJob, diagnose } from './sym-search.js';
 import { parseList, fmt } from './core.js';
 import { renderAutoSvg } from './auto-draw.js';
 
@@ -13,6 +14,7 @@ const FIELDS = [
   { key: 'types', label: 'Faz başına en fazla rezistans tipi', unit: 'adet', hint: 'Tip = aynı büküm R’leri ve açıları (aynı büküm programı). 1 = hepsi aynı.' },
   { key: 'sKaynak', label: 'Faz uçları arası min mesafe', unit: 'mm', hint: 'Flanştan çıkan bağlantı çubukları, merkezden merkeze' },
   { key: 'stack', label: 'Üst üste binen büküm', unit: '', select: [['min', 'İzin ver, en aza indir'], ['none', 'Hiç olmasın']] },
+  { key: 'fine', label: 'Bacak konumları', unit: '', adv: true, select: [['0', 'Izgara (hızlı)'], ['1', 'İnce ızgara (yavaş, ara konumlar da)']], hint: 'İnce ızgarada bacaklar ızgara noktalarının arasına da konabilir; boşluk ayrıca denetlenir.' },
   { key: 'gw', label: 'Boru – kovan duvarı boşluğu', unit: 'mm', adv: true },
   { key: 'gmin', label: 'Borular arası min boşluk', unit: 'mm', adv: true },
   { key: 'seed', label: 'Rastgele tohum', unit: '', adv: true, hint: 'Aynı sayı = aynı sonuç' },
@@ -32,6 +34,7 @@ const COLUMNS = [
   { key: 'messy', label: 'Düzensizlik', get: (c) => c.ev.messy, fmt: (v) => v },
   { key: 'grid', label: 'Dizilim', get: (c) => `Altıgen ${fmt(c.spec.pitch, 2)}, ${CENTER_NAMES[c.spec.center]}` },
   { key: 'R', label: 'Büküm R (mm)', get: (c) => c.layout.usedR.map((r) => fmt(r, 1)).join(', ') },
+  { key: 'proof', label: 'Kesin çözücü', get: (c) => (state.proven.get(c.spec.key) === c.ev.count ? '✓ bu dizilimde en çok' : '') },
   { key: 'rounds', label: 'Tur', get: (c) => state.cands.get(c.spec.key)?.rounds ?? 0, fmt: (v) => v },
 ];
 
@@ -42,6 +45,10 @@ const state = {
   params: null,
   cands: new Map(),   // ızgara → { spec, tpl, ev, layout, rounds } (optimizasyonu sürdürmek için)
   entries: new Map(), // ızgara|rezistans sayısı → { key, spec, tpl, ev, layout } (sıralama)
+  proven: new Map(),  // ızgara → kesin çözücünün kanıtladığı en çok rezistans (o tiplerle)
+  exactDone: new Set(),
+  grids: new Map(),   // ana iş parçacığındaki ızgaralar (teşhis için)
+  diag: null,
   view: 'pareto',     // 'pareto': her rezistans sayısının en iyisi · 'all': tüm puan sıralaması
   selected: null,
   side: 'flange',
@@ -59,7 +66,7 @@ function fromRaw(raw) {
   const p = {};
   for (const f of FIELDS) {
     const text = String(raw[f.key] ?? '').trim();
-    if (f.select) p[f.key] = text;
+    if (f.select) p[f.key] = f.key === 'fine' ? Number(text) : text;
     else if (f.list) p[f.key] = parseList(text);
     else p[f.key] = text === '' ? NaN : Number(text.replace(',', '.'));
   }
@@ -190,12 +197,12 @@ class Pool {
         const k = `${JSON.stringify(job.params)}|${job.spec.key}`;
         let grid = this.grids.get(k);
         if (!grid) { grid = buildSymGrid(job.params, job.spec); this.grids.set(k, grid); }
-        const r = optimizeSym(job.params, grid, job);
+        const r = runJob(job.params, grid, job);
         this.busy = 0;
         this.onResult({
-          job: job.job, key: job.spec.key, tpl: r.tpl, ev: r.ev,
+          job: job.job, kind: job.kind, key: job.spec.key, tpl: r.tpl, ev: r.ev, optimal: r.optimal ?? false,
           layout: r.ev.feasible ? describeSym(job.params, grid, r.tpl) : null,
-          byCount: r.byCount.map((x) => ({ tpl: x.tpl, ev: x.ev, layout: describeSym(job.params, grid, x.tpl) })),
+          byCount: (r.byCount ?? []).map((x) => ({ tpl: x.tpl, ev: x.ev, layout: describeSym(job.params, grid, x.tpl) })),
         });
         this.pump();
       }, 0);
@@ -230,6 +237,10 @@ function restart() {
   state.gen++;
   state.cands = new Map();
   state.entries = new Map();
+  state.proven = new Map();
+  state.exactDone = new Set();
+  state.grids = new Map();
+  state.diag = null;
   state.round = 0;
   state.selected = null;
   state.userPicked = false;
@@ -250,7 +261,7 @@ function restart() {
   for (const spec of specs) state.cands.set(spec.key, { spec, tpl: null, ev: null, layout: null, rounds: 0 });
   // 1. tur: bütün ızgaralar kısa
   state.phase = { name: 'Ön tarama', total: specs.length, done: 0 };
-  state.pool.add(specs.map((spec, i) => ({ job: `${gen}`, params: p, spec, iters: 1500, seed: p.seed * 7919 + i, init: null, T0: 400 })));
+  state.pool.add(specs.map((spec, i) => ({ job: `${gen}`, kind: 'sa', params: p, spec, iters: 1500, seed: p.seed * 7919 + i, init: null, T0: 400 })));
   state.running = true;
   state.autoStop = true; // ilk derin turdan sonra durur; "sürdür" ile devam
   updateStatus();
@@ -265,22 +276,34 @@ function nextRound() {
   const p = state.params;
   const gen = state.gen;
   state.round++;
-  // En iyi 5 ızgara + her rezistans sayısının en iyisi (daha az üst üste binme için) + 2 keşif
-  const iters = Math.min(4000 + 4000 * state.round, 40000);
-  const starts = topCands(5).map((c) => ({ spec: c.spec, init: c.tpl, T0: 150 }));
-  for (const e of paretoEntries()) {
-    if (starts.length >= 10) break;
-    if (!starts.some((x) => x.spec.key === e.spec.key && x.init === e.tpl)) starts.push({ spec: e.spec, init: e.tpl, T0: 60 });
+  const first = state.round === 1;
+  // İlk tur tekrarlanabilir (tohum); sonrakiler her seferinde yeni rastgele başlangıçlar
+  const seed = (i) => (first ? p.seed * 104729 + i * 31 : Math.floor(Math.random() * 2 ** 31)) >>> 0;
+  const ms = first ? 2500 : 3500;
+  const jobs = [];
+  const base = { job: `${gen}`, params: p };
+  // 1) En iyi ızgaralarda yer açıp yeniden doldurma (LNS)
+  for (const c of topCands(first ? 6 : 5)) jobs.push({ ...base, kind: 'lns', spec: c.spec, init: c.tpl, timeMs: ms, iters: 1e9, T0: 30 });
+  // 2) Her rezistans sayısının en iyisinden LNS (daha az üst üste binme)
+  if (!first) {
+    for (const e of paretoEntries().slice(0, 3)) jobs.push({ ...base, kind: 'lns', spec: e.spec, init: e.tpl, timeMs: ms, iters: 1e9, T0: 10 });
   }
-  const others = [...state.cands.values()].filter((c) => !starts.some((x) => x.spec.key === c.spec.key));
-  for (let i = 0; i < 2 && others.length; i++) {
-    const c = others.splice(Math.floor(Math.random() * others.length), 1)[0];
-    starts.push({ spec: c.spec, init: null, T0: 400 });
+  // 3) Kesin çözücü: en iyi 3 ızgara, aynı ızgara + rezistans sayısı için bir kez
+  for (const c of topCands(3)) {
+    const k = `${c.spec.key}|${c.ev.count}`;
+    if (state.exactDone.has(k)) continue;
+    state.exactDone.add(k);
+    jobs.push({ ...base, kind: 'exact', spec: c.spec, init: c.tpl, timeMs: first ? 3000 : 6000 });
   }
-  const jobs = starts.map((st, i) => ({
-    job: `${gen}`, params: p, spec: st.spec, iters, init: st.init, T0: st.T0,
-    seed: (p.seed * 104729 + state.round * 7907 + i * 31) >>> 0,
-  }));
+  // 4) Yeni başlangıçlar (çukurdan çıkmak için): rastgele ızgaralar, tavlama + LNS
+  if (!first) {
+    const all = [...state.cands.values()];
+    for (let i = 0; i < 3 && all.length; i++) {
+      const c = all[Math.floor(Math.random() * all.length)];
+      jobs.push({ ...base, kind: 'fresh', spec: c.spec, saIters: 1500, timeMs: ms, iters: 1e9, T0: 30 });
+    }
+  }
+  jobs.forEach((j, i) => { j.seed = seed(i); });
   state.phase = { name: `Tur ${state.round}`, total: jobs.length, done: 0 };
   state.pool.add(jobs);
 }
@@ -290,6 +313,9 @@ function onResult(gen, msg) {
   if (msg.error) { setStatus(`Hata: ${msg.error}`); return; }
   const c = state.cands.get(msg.key);
   c.rounds++;
+  if (msg.kind === 'exact' && msg.optimal && msg.ev.feasible) {
+    state.proven.set(msg.key, Math.max(state.proven.get(msg.key) ?? 0, msg.ev.count));
+  }
   if (!c.ev || msg.ev.score > c.ev.score + 1e-9) {
     c.tpl = msg.tpl;
     c.ev = msg.ev;
@@ -424,7 +450,9 @@ function renderDrawing() {
   }
   const p = state.params;
   const title = `${L.m} rezistans (${L.m / 3} × 3 faz) × ${L.N} bacak · faz uçları arası ${fmt(L.sUc, 1)} mm · puan ${fmt(c.ev.score, 1)}`;
-  host.innerHTML = renderAutoSvg(L, p, { side: state.side, title });
+  const dg = state.diag && state.diag.entryKey === c.key ? state.diag : null;
+  host.innerHTML = renderAutoSvg(L, p, { side: state.side, title, ghost: dg?.ghost ?? null, mark: dg?.mark ?? null });
+  renderDiag();
   const items = [
     ['Rezistans sayısı', `${L.m} (her fazda ${L.m / 3})`],
     ['Toplam bacak', `${L.legs.length}`],
@@ -453,6 +481,87 @@ function renderDrawing() {
       terms.map((t) => `(${fmt(t.x, 1)}, ${fmt(t.y, 1)})`).join('  '),
     ]) row.insertCell().textContent = v;
   }
+}
+
+// ---------- "Burası neden boş?" ----------
+
+const DIAG_NAMES = {
+  ok: 'Uygun', occupied: 'Başka rezistansa çarpıyor', self: 'Kendi 120° kopyasına çarpıyor',
+  terminal: 'Faz ucu çok yakın', types: 'Tip sınırı', '3d': '3B büküm çakışması', stack: 'Üst üste binme yasak',
+};
+
+function gridFor(spec) {
+  let g = state.grids.get(spec.key);
+  if (!g) { g = buildSymGrid(state.params, spec); state.grids.set(spec.key, g); }
+  return g;
+}
+
+function onDrawingClick(e) {
+  try { diagAt(e); } catch (err) { setStatus(`Teşhis hatası: ${err.message}`); console.error(err); }
+}
+
+function diagAt(e) {
+  const c = selected();
+  const svg = $('svg-host').querySelector('svg');
+  if (!c?.layout || !svg) return;
+  const pt = svg.createSVGPoint();
+  pt.x = e.clientX;
+  pt.y = e.clientY;
+  const q = pt.matrixTransform(svg.getScreenCTM().inverse());
+  const x = q.x;
+  const y = -q.y;
+  const grid = gridFor(c.spec);
+  const res = diagnose(state.params, grid, c.layout.tpl, x, y);
+  const ghost = res.best ? {
+    ok: res.feasible,
+    copies: [0, 1, 2].map((r) => res.best.path.map((v) => grid.pts[grid.rot[r][v]])),
+  } : null;
+  state.diag = { entryKey: c.key, res, ghost, mark: { x, y } };
+  renderDrawing();
+}
+
+function renderDiag() {
+  const box = $('diag');
+  const c = selected();
+  const dg = state.diag && state.diag.entryKey === c?.key ? state.diag : null;
+  if (!dg) { box.hidden = true; return; }
+  const r = dg.res;
+  box.hidden = false;
+  box.className = `diag ${r.feasible ? 'ok' : 'bad'}`;
+  const summary = Object.entries(r.summary).sort((a, b) => b[1] - a[1])
+    .map(([k, v]) => `${DIAG_NAMES[k] ?? k}: ${v}`).join(' · ');
+  if (r.message) {
+    box.innerHTML = `<strong>Sığmıyor.</strong> ${r.message} <div class="btn-row"><button type="button" id="diag-close">Kapat</button></div>`;
+  } else if (r.feasible) {
+    const ev = r.best.ev;
+    box.innerHTML = `<strong>Buraya sığıyor.</strong> Yeşil kesikli rezistans 3 kopyasıyla eklenebilir: ${ev.count} rezistans, puan ${fmt(ev.score, 1)}`
+      + ` (üst üste binen çift ${ev.conf}).<div class="note">Denenen ${r.tried} yerleşim · ${summary}</div>`
+      + '<div class="btn-row"><button type="button" id="diag-add" class="primary">Ekle</button><button type="button" id="diag-close">Kapat</button></div>';
+  } else {
+    const issues = r.best ? `<ul>${r.best.issues.map((i) => `<li>${i.text}</li>`).join('')}</ul>` : '';
+    box.innerHTML = `<strong>Buraya sığmıyor.</strong> Bu noktadan geçen ${r.tried} yerleşim (her şekil, yön ve bacak sırası) denendi. En yakın deneme (kırmızı kesikli):${issues}`
+      + `<div class="note">${summary}</div><div class="btn-row"><button type="button" id="diag-close">Kapat</button></div>`;
+  }
+  $('diag-close')?.addEventListener('click', () => { state.diag = null; renderDrawing(); });
+  $('diag-add')?.addEventListener('click', () => addFromDiag(c, r));
+}
+
+function addFromDiag(c, r) {
+  const p = state.params;
+  const grid = gridFor(c.spec);
+  const tpl = [...c.layout.tpl, r.best.path];
+  const ev = evaluateSym(p, grid, tpl);
+  if (!ev.feasible) return;
+  const layout = describeSym(p, grid, tpl);
+  const key = `${c.spec.key}|${ev.count}`;
+  const old = state.entries.get(key);
+  if (!old || ev.score > old.ev.score) state.entries.set(key, { key, spec: c.spec, tpl, ev, layout });
+  const cand = state.cands.get(c.spec.key);
+  if (cand && ev.score > (cand.ev?.score ?? -Infinity)) Object.assign(cand, { tpl, ev, layout });
+  state.selected = key;
+  state.userPicked = true;
+  state.diag = null;
+  render();
 }
 
 function render() {
@@ -569,6 +678,7 @@ async function importJson(file) {
 
 function selectRow(key) {
   state.selected = key;
+  state.diag = null;
   state.userPicked = key !== ranked()[0]?.key;
   for (const tr of $('table').tBodies[0].rows) tr.classList.toggle('selected', tr.dataset.key === key);
   renderDrawing();
@@ -595,6 +705,7 @@ function init() {
   });
   $('btn-run').addEventListener('click', toggleRun);
   $('rank-view').addEventListener('change', (e) => { state.view = e.target.value; state.userPicked = false; render(); });
+  $('svg-host').addEventListener('click', onDrawingClick);
   $('view-flange').addEventListener('click', () => { state.side = 'flange'; renderDrawing(); });
   $('view-far').addEventListener('click', () => { state.side = 'far'; renderDrawing(); });
   $('btn-reset').addEventListener('click', () => { state.raw = toRaw(SYM_DEFAULTS); fillForm(); restart(); });

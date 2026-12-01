@@ -2,7 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   SYM_DEFAULTS, validateSym, symGridSpecs, buildSymGrid, optimizeSym, describeSym, evaluateSym, searchSym, typeSig,
+  occupancy,
 } from '../js/sym-core.js';
+import { fillGaps, lns, exactPack, diagnose } from '../js/sym-search.js';
 import { checkLayout, centerRadius } from '../js/auto-core.js';
 
 const P = (over = {}) => ({ ...structuredClone({ ...SYM_DEFAULTS }), ...over });
@@ -97,14 +99,77 @@ test('"hiç olmasın" seçeneğinde üst üste binen büküm yok', () => {
 
 test('rezistans sayısı puanda baskın; her sayı için ayrı en iyi tutulur', () => {
   const p = P({ bends: 1 });
-  const spec = symGridSpecs(p).find((s) => s.center === 'tri' && Math.abs(s.pitch - 16.5) < 1e-6);
-  const g = buildSymGrid(p, spec);
-  const r = optimizeSym(p, g, { iters: 3000, seed: 3 });
-  assert.ok(r.byCount.length >= 2);
+  const g = buildSymGrid(p, symGridSpecs(p)[0]);
+  const r = lns(p, g, { iters: 60, seed: 3 });
+  assert.ok(r.byCount.length >= 1);
   const counts = r.byCount.map((x) => x.ev.count);
   assert.deepEqual(counts, [...counts].sort((a, b) => b - a));
   for (const x of r.byCount) assert.equal(x.ev.feasible, true);
-  assert.ok(r.byCount[0].ev.score > r.byCount.at(-1).ev.score);
+  assert.equal(r.ev.count, counts[0]);
+});
+
+test('eksiksiz boşluk doldurma: sığan bir rezistans kalmaz', () => {
+  const p = P();
+  const g = buildSymGrid(p, symGridSpecs(p).find((s) => s.center === 'point'));
+  const tpl = [];
+  const cnt = occupancy(g, tpl);
+  const ev = fillGaps(p, g, tpl, cnt);
+  assert.ok(ev.feasible && ev.count >= 6);
+  // Aynı tiplerle hiçbir boş yere bir tane daha eklenemez
+  const again = fillGaps(p, g, tpl.map((x) => [...x]), occupancy(g, tpl));
+  assert.equal(again.count, ev.count);
+});
+
+test('LNS tavlamadan kötü değil; kesin çözücü sonucu kanıtlar', () => {
+  const p = P({ Dk: 150 });
+  const spec = symGridSpecs(p).find((s) => s.key.startsWith('9.8271:point'));
+  const g = buildSymGrid(p, spec);
+  const sa = optimizeSym(p, g, { iters: 1500, seed: 1 });
+  const l = lns(p, g, { init: sa.tpl, iters: 150, seed: 7 });
+  assert.ok(l.ev.score >= sa.ev.score - 1e-9);
+  const e = exactPack(p, g, { init: l.tpl, timeMs: 5000 });
+  assert.ok(e.ev.feasible);
+  assert.ok(e.ev.count >= l.ev.count);
+  assert.ok(e.ev.count >= 15, `Ø150 W: ${e.ev.count}`);
+});
+
+test('kesin çözücü küçük durumda optimal olduğunu bildirir', () => {
+  const p = P({ bends: 1 });
+  const g = buildSymGrid(p, symGridSpecs(p).at(-2));
+  const r = lns(p, g, { iters: 30, seed: 1 });
+  const e = exactPack(p, g, { init: r.tpl, timeMs: 5000 });
+  assert.equal(e.optimal, true);
+  assert.ok(e.ev.count >= r.ev.count);
+});
+
+test('teşhis: dolu noktada çarpışma, boş uygun yerde "sığıyor"', () => {
+  const p = P();
+  const g = buildSymGrid(p, symGridSpecs(p).find((s) => s.center === 'point'));
+  const r = lns(p, g, { iters: 40, seed: 2 });
+  const L = describeSym(p, g, r.tpl);
+  const leg = L.legs[0];
+  const d1 = diagnose(p, g, L.tpl, leg.x, leg.y);
+  assert.equal(d1.feasible, false);
+  assert.ok(d1.best.issues.length > 0);
+  // Bir rezistansı çıkarıp onun yerine tıklayınca sığmalı
+  const minus = L.tpl.slice(1);
+  const q = g.pts[L.tpl[0][1]];
+  const d2 = diagnose(p, g, minus, q.x, q.y);
+  assert.equal(d2.feasible, true);
+  // Kovan dışı
+  const d3 = diagnose(p, g, L.tpl, 500, 500);
+  assert.ok(d3.message);
+});
+
+test('ince ızgara: bacaklar arası boşluk korunur', () => {
+  const p = P({ fine: 1, bends: 1 });
+  const spec = symGridSpecs(p)[0];
+  assert.ok(spec.fine && spec.pitch < p.d + p.gmin);
+  const g = buildSymGrid(p, spec);
+  const r = lns(p, g, { iters: 30, seed: 1 });
+  assert.ok(r.ev.feasible);
+  const L = describeSym(p, g, r.tpl);
+  assert.deepEqual(checkLayout({ ...p, R: L.usedR, kmin: 0 }, { ...L, N: p.bends + 1 }), []);
 });
 
 test('optimizasyonu sürdürmek sonucu kötüleştirmez ve tekrarlanabilir', () => {

@@ -82,6 +82,23 @@ export function renderAutoSvg(L, p, o = {}) {
     }
   }
 
+  // Teşhis: denenen rezistans (3 kopya) kesikli; yeşil = sığıyor, kırmızı = sığmıyor
+  if (o.ghost) {
+    const gc = o.ghost.ok ? '#15803d' : '#b42318';
+    for (const copy of o.ghost.copies) {
+      out.push(`<polyline points="${copy.map((q) => `${n(q.x)},${n(-q.y)}`).join(' ')}" fill="none" stroke="${gc}" stroke-width="${n(sw * 3)}" stroke-dasharray="${n(1.5 * u)} ${n(1 * u)}"/>`);
+      copy.forEach((q, i) => {
+        const term = i === 0 || i === copy.length - 1;
+        out.push(`<circle cx="${n(q.x)}" cy="${n(-q.y)}" r="${n(rd)}" fill="${gc}" fill-opacity="${term ? 0.35 : 0.12}" stroke="${gc}" stroke-width="${n(sw * 2)}" stroke-dasharray="${n(1.2 * u)} ${n(0.8 * u)}"/>`);
+      });
+    }
+  }
+  if (o.mark) {
+    const m = o.mark;
+    const k = 2.5 * u;
+    out.push(`<g stroke="${INK}" stroke-width="${n(sw * 2)}"><line x1="${n(m.x - k)}" y1="${n(-m.y - k)}" x2="${n(m.x + k)}" y2="${n(-m.y + k)}"/><line x1="${n(m.x - k)}" y1="${n(-m.y + k)}" x2="${n(m.x + k)}" y2="${n(-m.y - k)}"/></g>`);
+  }
+
   // Kat etiketleri (bacakların üstünde okunsun)
   if (multi) {
     for (const b of mine) {

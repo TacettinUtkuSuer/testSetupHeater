@@ -23,6 +23,7 @@ export const SYM_DEFAULTS = Object.freeze({
   types: 2,       // faz başına en fazla farklı rezistans tipi
   sKaynak: 15,    // faz uçları arası min mesafe
   stack: 'min',   // 'min': üst üste binmeye izin ver ama en aza indir · 'none': hiç olmasın
+  fine: 0,        // 0: ızgara adımı ≥ d + g_min · 1: ince ızgara (bacaklar ızgara arasına da konabilir)
   gw: 2,          // boru – kovan duvarı boşluğu
   gmin: 1,        // borular arası min boşluk
   seed: 1,
@@ -33,8 +34,12 @@ export const W = Object.freeze({ count: 1000, hard: 3000, stack: 10, types: 5, m
 
 const EPS = 1e-6;
 const SQ3 = Math.sqrt(3);
-// Altıgen ızgarada iki nokta arası mesafenin karesi / adım² değerleri
-const NORMS = [1, 3, 4, 7, 9, 12, 13, 16, 19, 21];
+// Altıgen ızgarada iki nokta arası mesafenin karesi / adım² değerleri (a² + ab + b²)
+const NORMS = (() => {
+  const set = new Set();
+  for (let a = 0; a <= 30; a++) for (let b = 0; b <= 30; b++) { const n = a * a + a * b + b * b; if (n > 0 && n <= 900) set.add(n); }
+  return [...set].sort((x, y) => x - y);
+})();
 const BEND_CHOICES = 2; // her ızgarada kullanılacak en kısa uygun büküm mesafesi sayısı
 export const CENTER_NAMES = { point: 'merkez boş nokta', tri: 'merkez göz ortası' };
 
@@ -59,6 +64,7 @@ export function validateSym(p) {
   if (!isNum(p.Dk)) errors.Dk = 'Sayı girin';
   else if (isNum(p.d) && isNum(p.gw) && !(p.Dk > p.d + 2 * p.gw)) errors.Dk = 'Kovan boru çapından büyük olmalı';
   if (!['min', 'none'].includes(p.stack)) errors.stack = 'Geçersiz seçim';
+  if (![0, 1].includes(p.fine)) errors.fine = 'Geçersiz seçim';
   if (!errors.Rmin && !errors.d && !errors.Dk && !errors.gw && 2 * p.Rmin > 2 * centerRadius(p)) {
     errors.Rmin = 'Büküm kovana sığmıyor';
   }
@@ -78,16 +84,20 @@ export function symGridSpecs(p) {
   const pmin = p.d + p.gmin;
   const pmax = Math.max(pmin, 2 * p.Rmin);
   const cand = [pmin];
-  for (const n of NORMS) cand.push((2 * p.Rmin) / Math.sqrt(n));
-  for (let q = pmin + 1; q < pmax; q += 1) cand.push(q);
-  cand.push(pmax);
+  for (const n of NORMS.slice(0, 12)) cand.push((2 * p.Rmin) / Math.sqrt(n));
+  if (!p.fine) {
+    for (let q = pmin + 1; q < pmax; q += 1) cand.push(q);
+    cand.push(pmax);
+  }
   const pitches = [];
   for (const q of cand.filter((x) => x >= pmin - EPS && x <= pmax + EPS).sort((a, b) => a - b)) {
     if (!pitches.some((x) => Math.abs(x - q) < 0.05)) pitches.push(q);
   }
   const out = [];
-  for (const pitch of pitches) {
-    for (const center of ['point', 'tri']) out.push({ pitch, center, key: `${pitch.toFixed(4)}:${center}` });
+  for (const base of pitches) {
+    // İnce ızgara: aynı dizilimin yarım adımlısı; bacak boşluğu ayrıca denetlenir
+    const pitch = p.fine ? base / 2 : base;
+    for (const center of ['point', 'tri']) out.push({ pitch, center, fine: Boolean(p.fine), key: `${p.fine ? 'f' : ''}${pitch.toFixed(4)}:${center}` });
   }
   return out;
 }
@@ -110,12 +120,16 @@ export function buildSymGrid(p, spec) {
   const pts = all;
   const rot = [all.map((_, i) => i), rot1, rot1.map((j) => (j === undefined ? undefined : rot1[j]))];
   const lengths = bendLengths(p, spec.pitch);
+  const c = p.d + p.gmin;
   const adj = pts.map(() => []);
+  // block[i]: i'ye bacak konunca kullanılamaz hale gelen noktalar (mesafe < d + g_min, kendisi dahil)
+  const block = pts.map((_, i) => [i]);
   for (let i = 0; i < pts.length; i++) {
     if (!okIdx[i]) continue;
     for (let k = i + 1; k < pts.length; k++) {
       if (!okIdx[k]) continue;
       const dist = Math.hypot(pts[i].x - pts[k].x, pts[i].y - pts[k].y);
+      if (dist < c - EPS) { block[i].push(k); block[k].push(i); }
       const L = lengths.find((x) => Math.abs(dist - x) < EPS);
       if (L !== undefined) {
         adj[i].push({ to: k, R: L / 2 });
@@ -123,7 +137,9 @@ export function buildSymGrid(p, spec) {
       }
     }
   }
-  return { ...spec, pts, rot, adj, usable: okIdx, index, lengths };
+  // Merkeze çok yakın noktada bacağın kendi 120° kopyalarına çarpması
+  const usable = okIdx.map((ok, i) => ok && Math.hypot(pts[i].x - pts[rot1[i]].x, pts[i].y - pts[rot1[i]].y) >= c - EPS);
+  return { ...spec, pts, rot, adj, usable, index, lengths, block, c };
 }
 
 // ---------- Rezistans tipi ----------
@@ -152,7 +168,7 @@ export function typeSig(grid, path) {
 
 // ---------- Değerlendirme ----------
 
-const rOf = (grid) => (bd) => grid.adj[bd.a].find((e) => e.to === bd.b).R;
+export const rOf = (grid) => (bd) => grid.adj[bd.a].find((e) => e.to === bd.b).R;
 
 /** Şablonlardan tam yerleşim: önce L1 (şablonlar), sonra L2, L3 kopyaları. */
 export function expand(grid, tpl) {
@@ -218,35 +234,56 @@ export function evaluateSym(p, grid, tpl) {
   return { count, close, viol: z.viol, conf: z.conf, messy, types, minD, hard, feasible: hard === 0 && count > 0, score };
 }
 
-// ---------- Arama ----------
+// ---------- Doluluk (bacak boşluğu) ----------
+//
+// cnt[i] > 0: i noktası bir bacak tarafından kapatılmış (dolu ya da d + g_min'den yakın).
+// Bir bacak konunca 3 kopyası ve her birinin engel listesi işaretlenir.
 
-function orbitFree(grid, used, v, inPath) {
-  if (!grid.usable[v] || used[v]) return false;
-  for (let r = 0; r < 3; r++) if (inPath.has(grid.rot[r][v])) return false;
+export function occupy(grid, cnt, path, val) {
+  for (const v of path) for (let r = 0; r < 3; r++) for (const w of grid.block[grid.rot[r][v]]) cnt[w] += val;
+}
+
+export function occupancy(grid, tpl) {
+  const cnt = new Int16Array(grid.pts.length);
+  for (const path of tpl) occupy(grid, cnt, path, 1);
+  return cnt;
+}
+
+/** v, mevcut doluluk ve yolun kendi bacakları (local) açısından kullanılabilir mi? */
+function freeAt(grid, cnt, v, local) {
+  return v !== undefined && grid.usable[v] && cnt[v] === 0 && local[v] === 0;
+}
+
+/** Yolun tamamı (3 kopyasıyla) boş noktalara oturuyor ve kendi içinde çakışmıyor mu? */
+export function pathFree(grid, cnt, path) {
+  const local = new Int16Array(grid.pts.length);
+  for (const v of path) {
+    if (!freeAt(grid, cnt, v, local)) return false;
+    occupy(grid, local, [v], 1);
+  }
   return true;
 }
 
-function mark(grid, used, path, val) {
-  for (const v of path) for (let r = 0; r < 3; r++) used[grid.rot[r][v]] = val;
-}
+// ---------- Arama ----------
 
 function randomPath(grid, N, used, rng, start) {
   const n = grid.pts.length;
+  const local = new Int16Array(n);
   let s = start;
-  if (s === undefined || !orbitFree(grid, used, s, new Set())) {
+  if (s === undefined || !freeAt(grid, used, s, local)) {
     s = undefined;
     for (let t = 0; t < 40; t++) {
       const c = Math.floor(rng() * n);
-      if (grid.adj[c].length && orbitFree(grid, used, c, new Set())) { s = c; break; }
+      if (grid.adj[c].length && freeAt(grid, used, c, local)) { s = c; break; }
     }
     if (s === undefined) return null;
   }
   const path = [s];
-  const inPath = new Set([0, 1, 2].map((r) => grid.rot[r][s]));
+  occupy(grid, local, [s], 1);
   const options = [];
   let budget = 80 * N;
   const next = (v) => {
-    const list = grid.adj[v].map((e) => e.to).filter((w) => orbitFree(grid, used, w, inPath));
+    const list = grid.adj[v].map((e) => e.to).filter((w) => freeAt(grid, used, w, local));
     for (let i = list.length - 1; i > 0; i--) {
       const j = Math.floor(rng() * (i + 1));
       [list[i], list[j]] = [list[j], list[i]];
@@ -259,21 +296,21 @@ function randomPath(grid, N, used, rng, start) {
     const opts = options.at(-1);
     if (opts.length === 0) {
       options.pop();
-      const v = path.pop();
-      for (let r = 0; r < 3; r++) inPath.delete(grid.rot[r][v]);
+      occupy(grid, local, [path.pop()], -1);
       if (path.length === 0) return null;
       continue;
     }
     const v = opts.pop();
+    if (!freeAt(grid, used, v, local)) continue;
     path.push(v);
-    for (let r = 0; r < 3; r++) inPath.add(grid.rot[r][v]);
+    occupy(grid, local, [v], 1);
     options.push(next(v));
   }
   return path;
 }
 
 /** Aday yolun uçlarının (3 kopya) mevcut uçlara ve birbirine en yakın mesafesi. */
-function localClearance(grid, tpl, skip, path) {
+export function localClearance(grid, tpl, skip, path) {
   const pts = grid.pts;
   const mine = [];
   for (let r = 0; r < 3; r++) mine.push(grid.rot[r][path[0]], grid.rot[r][path.at(-1)]);
@@ -300,37 +337,56 @@ function localClearance(grid, tpl, skip, path) {
   return min;
 }
 
-// Altıgen ızgara vektörleri 60° dönme ve aynaya göre kapalıdır: bir rezistansın kopyası
-// başka bir noktadan, döndürülmüş/aynalanmış olarak aynen kurulabilir (aynı tip).
-const C60 = [0, 1, 2, 3, 4, 5].map((k) => [Math.cos((k * Math.PI) / 3), Math.sin((k * Math.PI) / 3)]);
+// ---------- Şekiller ve yerleştirme ----------
+//
+// Altıgen ızgara vektörleri 60° dönme ve aynaya göre kapalıdır: bir rezistans şekli (büküm
+// vektörleri) her noktaya 12 yönelimde (6 dönme × ayna) aynen yerleştirilebilir (aynı tip).
 
-function clonePath(grid, src, used, rng, start) {
-  const pts = grid.pts;
-  const [c, s] = C60[Math.floor(rng() * 6)];
-  const mirror = rng() < 0.5 ? -1 : 1;
-  let cur = start;
-  if (cur === undefined || !orbitFree(grid, used, cur, new Set())) {
-    cur = undefined;
-    for (let t = 0; t < 40; t++) {
-      const q = Math.floor(rng() * pts.length);
-      if (orbitFree(grid, used, q, new Set())) { cur = q; break; }
-    }
-    if (cur === undefined) return null;
+export const ORIENTS = [];
+for (let k = 0; k < 6; k++) for (const m of [1, -1]) ORIENTS.push([Math.cos((k * Math.PI) / 3), Math.sin((k * Math.PI) / 3), m]);
+
+/** Yolun büküm vektörleri. */
+export function shapeOf(grid, path) {
+  const out = [];
+  for (let k = 1; k < path.length; k++) {
+    out.push([grid.pts[path[k]].x - grid.pts[path[k - 1]].x, grid.pts[path[k]].y - grid.pts[path[k - 1]].y]);
   }
-  const path = [cur];
-  const inPath = new Set([0, 1, 2].map((r) => grid.rot[r][cur]));
-  for (let k = 1; k < src.length; k++) {
-    const vx = pts[src[k]].x - pts[src[k - 1]].x;
-    const vy = (pts[src[k]].y - pts[src[k - 1]].y) * mirror;
-    const x = pts[cur].x + vx * c - vy * s;
-    const y = pts[cur].y + vx * s + vy * c;
-    const nxt = grid.index.get(ckey(x, y));
-    if (nxt === undefined || !orbitFree(grid, used, nxt, inPath)) return null;
-    path.push(nxt);
-    for (let r = 0; r < 3; r++) inPath.add(grid.rot[r][nxt]);
-    cur = nxt;
+  return out;
+}
+
+/** Şekli, leg numaralı bacağı `at` noktasına gelecek biçimde o yönelimde kurar; ızgara dışıysa null. */
+export function placeShape(grid, vecs, at, orient, leg = 0) {
+  const [c, s, m] = ORIENTS[orient];
+  const tv = vecs.map(([x, y]) => [x * c - y * m * s, x * s + y * m * c]);
+  let x = grid.pts[at].x;
+  let y = grid.pts[at].y;
+  for (let k = leg - 1; k >= 0; k--) { x -= tv[k][0]; y -= tv[k][1]; }
+  const path = [];
+  for (let k = 0; k <= tv.length; k++) {
+    const idx = grid.index.get(ckey(x, y));
+    if (idx === undefined || !grid.usable[idx]) return null;
+    path.push(idx);
+    if (k < tv.length) { x += tv[k][0]; y += tv[k][1]; }
   }
   return path;
+}
+
+/** Aynı tam yerleşimi veren yollar (3 kopya, ters yön) için tek anahtar. */
+export function placementKey(grid, path) {
+  let best = null;
+  for (let r = 0; r < 3; r++) {
+    const q = path.map((v) => grid.rot[r][v]);
+    for (const cand of [q.join(','), [...q].reverse().join(',')]) if (best === null || cand < best) best = cand;
+  }
+  return best;
+}
+
+function clonePath(grid, src, used, rng, start) {
+  const vecs = shapeOf(grid, src);
+  let at = start;
+  if (at === undefined) at = Math.floor(rng() * grid.pts.length);
+  const path = placeShape(grid, vecs, at, Math.floor(rng() * 12), 0);
+  return path && pathFree(grid, used, path) ? path : null;
 }
 
 function propose(p, grid, N, used, rng, tpl, skip, tries, start) {
@@ -360,11 +416,14 @@ function propose(p, grid, N, used, rng, tpl, skip, tries, start) {
 export function optimizeSym(p, grid, { iters, seed, init = null, T0 = 400 }) {
   const N = p.bends + 1;
   const rng = mulberry32(seed >>> 0);
-  const used = new Uint8Array(grid.pts.length);
+  const used = new Int16Array(grid.pts.length);
   let tpl = [];
   if (init) {
     for (const path of init) {
-      if (path.length === N && path.every((v) => v < grid.pts.length)) { tpl.push([...path]); mark(grid, used, path, 1); }
+      if (path.length === N && path.every((v) => v < grid.pts.length) && pathFree(grid, used, path)) {
+        tpl.push([...path]);
+        occupy(grid, used, path, 1);
+      }
     }
   } else {
     for (;;) {
@@ -373,7 +432,7 @@ export function optimizeSym(p, grid, { iters, seed, init = null, T0 = 400 }) {
       const trial = [...tpl, path];
       if (!evaluateSym(p, grid, trial).feasible && tpl.length > 0) break;
       tpl = trial;
-      mark(grid, used, path, 1);
+      occupy(grid, used, path, 1);
     }
   }
   let cur = evaluateSym(p, grid, tpl);
@@ -401,26 +460,26 @@ export function optimizeSym(p, grid, { iters, seed, init = null, T0 = 400 }) {
       if (!path) continue;
       next = [...tpl, path];
       added.push(path);
-      mark(grid, used, path, 1);
+      occupy(grid, used, path, 1);
     } else if (u < 0.4) {
       // çıkar
       const j = Math.floor(rng() * tpl.length);
       removed.push(tpl[j]);
-      mark(grid, used, tpl[j], 0);
+      occupy(grid, used, tpl[j], -1);
       next = tpl.filter((_, i) => i !== j);
     } else {
       // yeniden yerleştir (yakın başlangıçla yerel hareket)
       const j = Math.floor(rng() * tpl.length);
       const old = tpl[j];
       removed.push(old);
-      mark(grid, used, old, 0);
+      occupy(grid, used, old, -1);
       const start = rng() < 0.6 ? old[Math.floor(rng() * old.length)] : undefined;
       const rest = tpl.filter((_, i) => i !== j);
       const path = propose(p, grid, N, used, rng, rest, -1, 5, start);
-      if (!path) { mark(grid, used, old, 1); continue; }
+      if (!path) { occupy(grid, used, old, 1); continue; }
       next = [...rest, path];
       added.push(path);
-      mark(grid, used, path, 1);
+      occupy(grid, used, path, 1);
     }
     const ev = evaluateSym(p, grid, next);
     if (ev.score >= cur.score || rng() < Math.exp((ev.score - cur.score) / temp)) {
@@ -430,8 +489,8 @@ export function optimizeSym(p, grid, { iters, seed, init = null, T0 = 400 }) {
       keepCount(tpl, ev);
       if (ev.score > bestAny.ev.score + 1e-9) bestAny = { tpl: tpl.map((x) => [...x]), ev };
     } else {
-      for (const a of added) mark(grid, used, a, 0);
-      for (const r of removed) mark(grid, used, r, 1);
+      for (const a of added) occupy(grid, used, a, -1);
+      for (const r of removed) occupy(grid, used, r, 1);
     }
   }
   const out = best ?? bestAny;
@@ -508,7 +567,7 @@ export function describeSym(p, grid, tplIn) {
     types: letters.size,
     rd: Math.min(...usedR) / p.d,
     wall: p.Dk / 2 - Math.max(...legs.map((l) => Math.hypot(l.x, l.y))) - p.d / 2,
-    legGap: grid.pitch - p.d,
+    legGap: minLegGap(p, legs),
     viol: z.viol,
     conf: z.conf,
     messy: ev.messy,
@@ -520,6 +579,14 @@ export function describeSym(p, grid, tplIn) {
     extraFlange: Math.max(0, ...side('flange').map((b) => b.extra)),
     tpl,
   };
+}
+
+function minLegGap(p, legs) {
+  let m = Infinity;
+  for (let i = 0; i < legs.length; i++) {
+    for (let j = i + 1; j < legs.length; j++) m = Math.min(m, Math.hypot(legs[i].x - legs[j].x, legs[i].y - legs[j].y));
+  }
+  return Number.isFinite(m) ? m - p.d : 0;
 }
 
 /** Node / worker'sız: bütün ızgaralarda kısa tur, en iyi birkaçında uzun tur. */

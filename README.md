@@ -32,8 +32,22 @@ aynalayarak kopyalar; böylece az tiple sıkı ve düzenli yerleşim bulur.
    geçiyorsa o bacak kısa kalır; flanş tarafındaki büküm faz ucunun üstünden geçemez).
 5. **Puan** = 1000 × rezistans sayısı − 10 × üst üste binen büküm çifti − 5 × (tip sayısı − 1)
    − 2 × düzensizlik + 0,01 × faz uçları arası (mm). Düzensizlik: bükümlerin kaç farklı yöne baktığı.
-6. Arama: her ızgarada kısa benzetimli tavlama, en iyilerde uzun tur. "Optimizasyonu sürdür"
-   en iyi yerleşimlerden devam ederek turları siz durdurana kadar tekrarlar.
+6. Arama (`js/sym-search.js`):
+   - **Ön tarama:** her ızgarada kısa benzetimli tavlama.
+   - **Eksiksiz boşluk doldurma:** izin verilen her şekil × her nokta × 12 yönelim (6 dönme ×
+     ayna) denenir; kısıtları geçen en iyi yerleşim eklenir, sığan kalmayana kadar.
+   - **Yer açıp yeniden doldurma (LNS):** bir bölgeden 1–4 rezistans çıkarılır, bölge eksiksiz
+     yeniden doldurulur; puan artarsa tutulur.
+   - **Kesin çözücü:** kullanılan tiplerle bütün yerleşimler listelenir, ikili uyumsuzluklar
+     çıkarılır, "çakışmayan en çok rezistans" dal-sınır ile çözülür. Süresinde biterse sonuç o
+     dizilim ve tiplerde kanıtlı en çok sayıdır (tabloda ✓).
+   - **Optimizasyonu sürdür:** her turda en iyilerden LNS, yeni ızgaralarda kesin çözücü ve
+     farklı rastgele başlangıçlar (yeni tohum); siz durdurana kadar.
+   - **İnce ızgara** (Gelişmiş): bacaklar ızgara noktalarının arasına da konabilir; boşluk ayrıca
+     denetlenir. Daha yavaş.
+   - **"Burası neden boş?":** çizimde bir yere tıklayınca araç oradan geçen her yerleşimi dener;
+     sığıyorsa "Ekle" ile eklenir, sığmıyorsa engelleyen kısıtı (çarpışan rezistans, faz ucu
+     mesafesi, 3B çakışma, tip sınırı) yazar.
 7. "Seçenekler" tablosu her rezistans sayısı için en iyi yerleşimi gösterir: rezistans
    sayısı arttıkça üst üste binme artar, seçim kullanıcınındır.
 
@@ -68,6 +82,7 @@ css/style.css
 index.html          otomatik yerleşim (120° simetrik)
 tek-daire.html      tek daire taraması
 js/sym-core.js      simetrik yerleşim: ızgara, puan, tavlama (saf)
+js/sym-search.js    boşluk doldurma, LNS, kesin çözücü, teşhis (saf)
 js/sym-worker.js    aramayı arka planda paralel çalıştırır
 js/sym-ui.js        otomatik yerleşim arayüzü
 js/auto-core.js     ortak: ızgara noktaları, 3B girişim analizi (saf)
