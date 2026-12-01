@@ -10,23 +10,28 @@ Silindir kovana giren, 3 fazlı, U bükümlü boru ısıtıcının bacak ve term
 
 ## Otomatik yerleşim
 
-**Girdiler:** kovan iç çapı, rezistans boru çapı, büküm yarıçapı R (bir veya birkaç kalıp),
-rezistans başına büküm sayısı (1 = U, 3 = W …), faz uçları arası min mesafe, üst üste binen
-büküme izin verilip verilmeyeceği. Duvar boşluğu, borular arası boşluk, min R/d ve tohum
+**Girdiler:** kovan iç çapı, rezistans boru çapı, min büküm yarıçapı, rezistans başına büküm
+sayısı (1 = U, 3 = W …), faz başına en fazla rezistans tipi, faz uçları arası min mesafe, üst
+üste binen büküme izin verilip verilmeyeceği. Duvar boşluğu, borular arası boşluk ve tohum
 "Gelişmiş" altında.
+
+**Rezistans tipi:** bükümlerin R'leri ve aralarındaki açılar (aynı büküm programı); döndürme,
+ayna ve ters çevirme aynı tip sayılır. Arama, var olan bir rezistansı ızgarada döndürüp
+aynalayarak kopyalar; böylece az tiple sıkı ve düzenli yerleşim bulur.
 
 **Nasıl çalışır**
 
 1. Bacak delikleri altıgen ızgarada. Izgara merkezi 120° dönmeye göre simetrik seçilir.
 2. L1 rezistansları seçilir; L2 ve L3 bunların 120° ve 240° döndürülmüş kopyalarıdır.
    Rezistans sayısı her zaman 3'ün katı, fazlar geometrik olarak simetriktir.
-3. Bir rezistansın ardışık iki bacağı arası tam 2R. Bükümler sırayla karşı uçta ve flanş
+3. Bir rezistansın ardışık iki bacağı arası 2R; R ≥ min büküm yarıçapı ve ızgaradaki en kısa
+   iki uygun mesafeden biri (bükümler kısa kalsın). Bükümler sırayla karşı uçta ve flanş
    tarafında kalır; faz uçları (ilk ve son bacak) flanştan çıkar.
 4. Sert kısıtlar: kovana sığma, borular arası boşluk, faz uçları arası ≥ min mesafe,
    3B çarpışma yok (aynı uçta kesişen bükümler farklı katta; büküm başka bacağın üstünden
    geçiyorsa o bacak kısa kalır; flanş tarafındaki büküm faz ucunun üstünden geçemez).
-5. **Puan** = 1000 × rezistans sayısı − 10 × üst üste binen büküm çifti − 2 × düzensizlik
-   + 0,01 × faz uçları arası (mm). Düzensizlik: bükümlerin kaç farklı yöne baktığı.
+5. **Puan** = 1000 × rezistans sayısı − 10 × üst üste binen büküm çifti − 5 × (tip sayısı − 1)
+   − 2 × düzensizlik + 0,01 × faz uçları arası (mm). Düzensizlik: bükümlerin kaç farklı yöne baktığı.
 6. Arama: her ızgarada kısa benzetimli tavlama, en iyilerde uzun tur. "Optimizasyonu sürdür"
    en iyi yerleşimlerden devam ederek turları siz durdurana kadar tekrarlar.
 7. "Seçenekler" tablosu her rezistans sayısı için en iyi yerleşimi gösterir: rezistans

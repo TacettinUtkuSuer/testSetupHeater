@@ -1,19 +1,40 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  SYM_DEFAULTS, validateSym, symGridSpecs, buildSymGrid, optimizeSym, describeSym, evaluateSym, searchSym,
+  SYM_DEFAULTS, validateSym, symGridSpecs, buildSymGrid, optimizeSym, describeSym, evaluateSym, searchSym, typeSig,
 } from '../js/sym-core.js';
 import { checkLayout, centerRadius } from '../js/auto-core.js';
 
 const P = (over = {}) => ({ ...structuredClone({ ...SYM_DEFAULTS }), ...over });
 const near = (a, b) => Math.abs(a - b) < 1e-6;
 
-test('doğrulama: büküm sayısı tek olmalı, R/d altı uyarı', () => {
+test('doğrulama: büküm sayısı tek, tip sayısı 1–10, R/d düşükse uyarı', () => {
   assert.ok(validateSym(P({ bends: 2 })).errors.bends);
   assert.ok(validateSym(P({ bends: 0 })).errors.bends);
+  assert.ok(validateSym(P({ types: 0 })).errors.types);
+  assert.ok(validateSym(P({ Rmin: 0 })).errors.Rmin);
+  assert.ok(validateSym(P({ Rmin: 80 })).errors.Rmin);
+  assert.ok(validateSym(P({ Rmin: 10 })).warnings.Rmin);
   assert.equal(validateSym(P()).ok, true);
-  assert.match(validateSym(P({ R: [12, 14] })).warnings.R, /R12/);
-  assert.ok(validateSym(P({ R: [5] })).errors.R);
+});
+
+test('bükümler min yarıçapın altına inmez', () => {
+  const p = P();
+  for (const spec of symGridSpecs(p)) {
+    const g = buildSymGrid(p, spec);
+    for (const list of g.adj) for (const e of list) assert.ok(e.R >= p.Rmin - 1e-9);
+  }
+});
+
+test('tip imzası döndürme, ayna ve ters çevirmeden bağımsız', () => {
+  const pts = [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }, { x: 20, y: 10 },
+    { x: 0, y: 0 }, { x: 0, y: 10 }, { x: -10, y: 10 }, { x: -10, y: 20 }];
+  const g = { pts };
+  // 0-1-2-3: sağ, yukarı, sağ (Z) · 4-5-6-7: 90° döndürülmüş aynı şekil
+  assert.equal(typeSig(g, [0, 1, 2, 3]), typeSig(g, [4, 5, 6, 7]));
+  assert.equal(typeSig(g, [0, 1, 2, 3]), typeSig(g, [3, 2, 1, 0]));
+  const other = [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }, { x: 0, y: 10 }]; // U/kare
+  assert.notEqual(typeSig(g, [0, 1, 2, 3]), typeSig({ pts: other }, [0, 1, 2, 3]));
 });
 
 test('ızgaralar 120° simetrik: döndürme eşlemesi kendi içine kapanır', () => {
@@ -44,7 +65,8 @@ test('bulunan yerleşim geçerli ve fazlar 120° simetrik', () => {
   assert.ok(L, 'uygun yerleşim bulunmalı');
   assert.equal(L.m % 3, 0);
   assert.ok(L.m >= 6);
-  assert.deepEqual(checkLayout({ ...p }, { ...L, N: p.bends + 1 }), []);
+  assert.deepEqual(checkLayout({ ...p, R: L.usedR, kmin: 0 }, { ...L, N: p.bends + 1 }), []);
+  assert.ok(L.types <= p.types);
   assert.ok(L.sUc >= p.sKaynak - 1e-9);
   assert.equal(L.viol, 0);
   // L2 bacakları = L1 bacaklarının 120° dönmüşü
@@ -58,6 +80,13 @@ test('bulunan yerleşim geçerli ve fazlar 120° simetrik', () => {
   }
 });
 
+test('tip sınırı 1: bütün rezistanslar aynı tip', () => {
+  const { best } = solve({ types: 1 });
+  assert.ok(best.layout);
+  assert.equal(best.layout.types, 1);
+  assert.equal(new Set(best.layout.elements.map((e) => e.type)).size, 1);
+});
+
 test('"hiç olmasın" seçeneğinde üst üste binen büküm yok', () => {
   const { best } = solve({ stack: 'none', bends: 1 });
   assert.ok(best.layout);
@@ -68,7 +97,7 @@ test('"hiç olmasın" seçeneğinde üst üste binen büküm yok', () => {
 
 test('rezistans sayısı puanda baskın; her sayı için ayrı en iyi tutulur', () => {
   const p = P({ bends: 1 });
-  const spec = symGridSpecs(p).find((s) => s.center === 'tri' && Math.abs(s.pitch - 16) < 1e-6);
+  const spec = symGridSpecs(p).find((s) => s.center === 'tri' && Math.abs(s.pitch - 16.5) < 1e-6);
   const g = buildSymGrid(p, spec);
   const r = optimizeSym(p, g, { iters: 3000, seed: 3 });
   assert.ok(r.byCount.length >= 2);

@@ -8,17 +8,17 @@ import { renderAutoSvg } from './auto-draw.js';
 const FIELDS = [
   { key: 'Dk', label: 'Kovan iç çapı', unit: 'mm' },
   { key: 'd', label: 'Rezistans boru çapı', unit: 'mm' },
-  { key: 'R', label: 'Büküm yarıçapı R', unit: 'mm', list: true, hint: 'Bacak eksenleri arası 2R. Birden çok kalıp varsa virgülle.' },
+  { key: 'Rmin', label: 'Min büküm yarıçapı', unit: 'mm', hint: 'Boru ekseninden. Araç bunun altına inmez; bacak eksenleri arası en az 2R.' },
   { key: 'bends', label: 'Rezistans başına büküm sayısı', unit: 'adet', hint: '1 = U (2 bacak), 3 = W (4 bacak), 5 … · tek sayı' },
+  { key: 'types', label: 'Faz başına en fazla rezistans tipi', unit: 'adet', hint: 'Tip = aynı büküm R’leri ve açıları (aynı büküm programı). 1 = hepsi aynı.' },
   { key: 'sKaynak', label: 'Faz uçları arası min mesafe', unit: 'mm', hint: 'Flanştan çıkan bağlantı çubukları, merkezden merkeze' },
   { key: 'stack', label: 'Üst üste binen büküm', unit: '', select: [['min', 'İzin ver, en aza indir'], ['none', 'Hiç olmasın']] },
   { key: 'gw', label: 'Boru – kovan duvarı boşluğu', unit: 'mm', adv: true },
   { key: 'gmin', label: 'Borular arası min boşluk', unit: 'mm', adv: true },
-  { key: 'kmin', label: 'Min büküm oranı R/d', unit: '–', adv: true, hint: 'Bunun altındaki R kalıpları kullanılmaz' },
   { key: 'seed', label: 'Rastgele tohum', unit: '', adv: true, hint: 'Aynı sayı = aynı sonuç' },
 ];
 const KEYS = FIELDS.map((f) => f.key);
-const STORE_KEY = 'isitici-simetrik:v1';
+const STORE_KEY = 'isitici-simetrik:v2';
 
 const COLUMNS = [
   { key: 'rank', label: 'Sıra' },
@@ -28,9 +28,10 @@ const COLUMNS = [
   { key: 'sUc', label: 'Faz uçları arası (mm)', get: (c) => c.layout.sUc, fmt: (v) => fmt(v, 1) },
   { key: 'conf', label: 'Üst üste binen çift', get: (c) => c.ev.conf, fmt: (v) => v },
   { key: 'levels', label: 'Kat (karşı/flanş)', get: (c) => `${c.layout.levelsFar} / ${c.layout.levelsFlange}` },
+  { key: 'types', label: 'Tip / faz', get: (c) => c.layout.types, fmt: (v) => v },
   { key: 'messy', label: 'Düzensizlik', get: (c) => c.ev.messy, fmt: (v) => v },
   { key: 'grid', label: 'Dizilim', get: (c) => `Altıgen ${fmt(c.spec.pitch, 2)}, ${CENTER_NAMES[c.spec.center]}` },
-  { key: 'R', label: 'R (mm)', get: (c) => c.layout.usedR.join(', ') },
+  { key: 'R', label: 'Büküm R (mm)', get: (c) => c.layout.usedR.map((r) => fmt(r, 1)).join(', ') },
   { key: 'rounds', label: 'Tur', get: (c) => state.cands.get(c.spec.key)?.rounds ?? 0, fmt: (v) => v },
 ];
 
@@ -265,7 +266,7 @@ function nextRound() {
   const gen = state.gen;
   state.round++;
   // En iyi 5 ızgara + her rezistans sayısının en iyisi (daha az üst üste binme için) + 2 keşif
-  const iters = Math.min(4000 + 2000 * state.round, 20000);
+  const iters = Math.min(4000 + 4000 * state.round, 40000);
   const starts = topCands(5).map((c) => ({ spec: c.spec, init: c.tpl, T0: 150 }));
   for (const e of paretoEntries()) {
     if (starts.length >= 10) break;
@@ -434,10 +435,11 @@ function renderDrawing() {
     ['Dizilim', `Altıgen, adım ${fmt(L.grid.pitch, 2)} mm`],
     ['Borular arası boşluk', `${fmt(L.legGap, 2)} mm`],
     ['En dar duvar boşluğu', `${fmt(L.wall, 2)} mm`],
-    ['Kullanılan R', `${L.usedR.join(', ')} mm`],
+    ['Büküm R', `${L.usedR.map((r) => fmt(r, 1)).join(', ')} mm`],
+    ['Rezistans tipi (faz başına)', `${L.types}`],
   ];
   $('detail').innerHTML = items.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('');
-  etb.tHead.innerHTML = '<tr><th>Rezistans</th><th>Faz</th><th>Büküm R (sırayla)</th><th>Karşı uç katları</th><th>Flanş tarafı katları</th><th>Faz uçları (x, y)</th></tr>';
+  etb.tHead.innerHTML = '<tr><th>Rezistans</th><th>Faz</th><th>Tip</th><th>Büküm R (sırayla)</th><th>Karşı uç katları</th><th>Flanş tarafı katları</th><th>Faz uçları (x, y)</th></tr>';
   const tb = etb.tBodies[0];
   tb.innerHTML = '';
   for (const el of L.elements) {
@@ -445,7 +447,7 @@ function renderDrawing() {
     const terms = L.legs.filter((l) => l.element === el.index && l.terminal);
     const row = tb.insertRow();
     for (const v of [
-      `E${el.index + 1}`, `L${el.phase}`, el.bends.join(' – '),
+      `E${el.index + 1}`, `L${el.phase}`, el.type, el.bends.map((r) => fmt(r, 1)).join(' – '),
       bends.filter((b) => b.side === 'far').map((b) => `K${b.level + 1}`).join(', ') || '–',
       bends.filter((b) => b.side === 'flange').map((b) => `K${b.level + 1}`).join(', ') || '–',
       terms.map((t) => `(${fmt(t.x, 1)}, ${fmt(t.y, 1)})`).join('  '),
@@ -481,11 +483,11 @@ const baseName = () => {
 };
 
 function exportCsv() {
-  const lines = [['Sıra', 'Puan', 'Rezistans', 'Bacak', 'Faz uçları arası (mm)', 'Üst üste binen çift', 'Kat karşı', 'Kat flanş', 'Düzensizlik', 'Adım (mm)', 'Merkez', 'R (mm)'].join(';')];
+  const lines = [['Sıra', 'Puan', 'Rezistans', 'Bacak', 'Faz uçları arası (mm)', 'Üst üste binen çift', 'Kat karşı', 'Kat flanş', 'Tip / faz', 'Düzensizlik', 'Adım (mm)', 'Merkez', 'Büküm R (mm)'].join(';')];
   ranked().forEach((c, i) => {
     const L = c.layout;
-    lines.push([i + 1, dec(c.ev.score, 1), L.m, L.legs.length, dec(L.sUc, 2), L.conf, L.levelsFar, L.levelsFlange, c.ev.messy,
-      dec(c.spec.pitch, 3), CENTER_NAMES[c.spec.center], `"${L.usedR.join(', ')}"`].join(';'));
+    lines.push([i + 1, dec(c.ev.score, 1), L.m, L.legs.length, dec(L.sUc, 2), L.conf, L.levelsFar, L.levelsFlange, L.types, c.ev.messy,
+      dec(c.spec.pitch, 3), CENTER_NAMES[c.spec.center], `"${L.usedR.map((r) => fmt(r, 2)).join(', ')}"`].join(';'));
   });
   download('isitici_siralama.csv', csvBlob(lines));
 }
@@ -493,8 +495,8 @@ function exportCsv() {
 function exportLegs() {
   const L = selected()?.layout;
   if (!L) return;
-  const lines = [['Rezistans', 'Faz', 'Bacak sırası', 'x (mm)', 'y (mm)', 'Faz ucu (flanştan çıkar)'].join(';')];
-  for (const l of L.legs) lines.push([`E${l.element + 1}`, `L${l.phase}`, l.index + 1, dec(l.x, 3), dec(l.y, 3), l.terminal ? 'Evet' : ''].join(';'));
+  const lines = [['Rezistans', 'Faz', 'Tip', 'Bacak sırası', 'x (mm)', 'y (mm)', 'Faz ucu (flanştan çıkar)'].join(';')];
+  for (const l of L.legs) lines.push([`E${l.element + 1}`, `L${l.phase}`, L.elements[l.element].type, l.index + 1, dec(l.x, 3), dec(l.y, 3), l.terminal ? 'Evet' : ''].join(';'));
   download(`${baseName()}_bacaklar.csv`, csvBlob(lines));
 }
 
@@ -574,9 +576,9 @@ function selectRow(key) {
 
 function init() {
   buildForm();
-  $('score-help').innerHTML = `Puan = ${W.count} × rezistans sayısı − ${W.stack} × üst üste binen büküm çifti − ${W.messy} × düzensizlik + ${W.spacing} × faz uçları arası (mm).<br>`
-    + 'Önce rezistans sayısı, sonra üst üste binme, sonra düzen belirler. Düzensizlik: bir rezistansın bükümlerinin kaç farklı yöne baktığı (düz tarak 0, U/kare 1). '
-    + 'Kısıtları (kovana sığma, borular arası boşluk, faz uçları arası min mesafe, 3B çarpışma) sağlamayan yerleşim listeye girmez.';
+  $('score-help').innerHTML = `Puan = ${W.count} × rezistans sayısı − ${W.stack} × üst üste binen büküm çifti − ${W.types} × (tip sayısı − 1) − ${W.messy} × düzensizlik + ${W.spacing} × faz uçları arası (mm).<br>`
+    + 'Önce rezistans sayısı, sonra üst üste binme, sonra az tip ve düzen belirler. Düzensizlik: bükümlerin kaç farklı yöne baktığı. '
+    + 'Kısıtları (kovana sığma, borular arası boşluk, min büküm yarıçapı, faz uçları arası min mesafe, tip sınırı, 3B çarpışma) sağlamayan yerleşim listeye girmez.';
   state.raw = readHash() ?? loadStore() ?? toRaw(SYM_DEFAULTS);
   fillForm();
   const tbody = $('table').tBodies[0];
