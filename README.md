@@ -5,31 +5,35 @@ Silindir kovana giren, 3 fazlı, U bükümlü boru ısıtıcının bacak ve term
 
 İki sayfa var:
 
-- **Otomatik yerleşim** (`index.html`): kısıtları girersiniz; araç bacakları kovan kesitine
-  (altıgen ya da kare dizilim) yerleştirir, elemanlara böler, bükümleri 3B çakışmasız dizer ve
-  dışarı çıkan uçlar arasındaki en küçük mesafeyi en büyük yapar.
+- **Otomatik yerleşim** (`index.html`): kovana en çok rezistansı 120° simetrik yerleştirir.
 - **Tek daire taraması** (`tek-daire.html`): bütün bacaklar tek bir daire üzerinde; ilk sürüm.
 
-## Otomatik yerleşim nasıl çalışır
+## Otomatik yerleşim
 
-1. Bacak merkezleri bir ızgaranın noktalarıdır. Izgara adımı p ≥ d + g_min, böylece bacaklar
-   birbirine değmez; noktalar kovan duvarından g_w içeride kalır.
-2. Bir eleman N noktadan geçen bir yoldur. Ardışık iki bacak arasında U büküm vardır ve
-   merkez mesafesi tam 2R'dir (R, girilen kalıplardan biri; karışık olabilir).
-3. Bükümler sırayla karşı uçta (1-2, 3-4, …) ve flanş tarafında (2-3, 4-5, …) kalır.
-   Terminaller (ilk ve son bacak) flanştan çıkar.
-4. **3B girişim:** Aynı uçta üstten bakınca birbirine d + g_min'den yaklaşan bükümler farklı
-   katlara konur. Bir büküm başka bir bacağın üstünden geçiyorsa o bacak daha kısa kalır.
-   Flanş tarafındaki bir büküm hiçbir terminalin üstünden geçemez. Kat sırası döngüye
-   giriyorsa yerleşim elenir. Her kat, altındaki büküm R + d + g_min kadar uzun bırakılır.
-5. Arama: her ızgarada kısa bir ön tarama, en iyi birkaç ızgarada 3B kontrollü benzetimli
-   tavlama. Tohumlu rastgelelik: aynı girdi + aynı tohum = aynı sonuç.
-6. Fazlar, terminal çiftlerinin açısına göre sırayla L1, L2, L3 dağıtılır.
+**Girdiler:** kovan iç çapı, rezistans boru çapı, büküm yarıçapı R (bir veya birkaç kalıp),
+rezistans başına büküm sayısı (1 = U, 3 = W …), faz uçları arası min mesafe, üst üste binen
+büküme izin verilip verilmeyeceği. Duvar boşluğu, borular arası boşluk, min R/d ve tohum
+"Gelişmiş" altında.
 
-Çıktılar: sonuç tablosu (CSV), flanş ucu ve karşı uç çizimi (SVG/PNG), bacak koordinatları
-(flanş delikleri için CSV), büküm listesi (R, kat, ek boy; CSV), parametreler (JSON).
+**Nasıl çalışır**
 
-İsterler: [ISTERLER.md](ISTERLER.md)
+1. Bacak delikleri altıgen ızgarada. Izgara merkezi 120° dönmeye göre simetrik seçilir.
+2. L1 rezistansları seçilir; L2 ve L3 bunların 120° ve 240° döndürülmüş kopyalarıdır.
+   Rezistans sayısı her zaman 3'ün katı, fazlar geometrik olarak simetriktir.
+3. Bir rezistansın ardışık iki bacağı arası tam 2R. Bükümler sırayla karşı uçta ve flanş
+   tarafında kalır; faz uçları (ilk ve son bacak) flanştan çıkar.
+4. Sert kısıtlar: kovana sığma, borular arası boşluk, faz uçları arası ≥ min mesafe,
+   3B çarpışma yok (aynı uçta kesişen bükümler farklı katta; büküm başka bacağın üstünden
+   geçiyorsa o bacak kısa kalır; flanş tarafındaki büküm faz ucunun üstünden geçemez).
+5. **Puan** = 1000 × rezistans sayısı − 10 × üst üste binen büküm çifti − 2 × düzensizlik
+   + 0,01 × faz uçları arası (mm). Düzensizlik: bükümlerin kaç farklı yöne baktığı.
+6. Arama: her ızgarada kısa benzetimli tavlama, en iyilerde uzun tur. "Optimizasyonu sürdür"
+   en iyi yerleşimlerden devam ederek turları siz durdurana kadar tekrarlar.
+7. "Seçenekler" tablosu her rezistans sayısı için en iyi yerleşimi gösterir: rezistans
+   sayısı arttıkça üst üste binme artar, seçim kullanıcınındır.
+
+Çıktılar: seçenek tablosu (CSV), flanş ucu ve karşı uç çizimi (SVG/PNG), delik/bacak
+koordinatları (CSV), büküm listesi (R, kat, ek boy; CSV), parametreler (JSON).
 
 ## Çalıştırma
 
@@ -56,12 +60,13 @@ Settings → Pages → Source: *Deploy from a branch* → Branch `main`, klasör
 ```
 index.html
 css/style.css
-index.html          otomatik yerleşim
+index.html          otomatik yerleşim (120° simetrik)
 tek-daire.html      tek daire taraması
-js/auto-core.js     otomatik yerleşim: ızgara, 3B girişim, tavlama (saf)
-js/auto-worker.js   aramayı arka planda paralel çalıştırır
-js/auto-draw.js     otomatik yerleşim SVG çizimi
-js/auto-ui.js       otomatik yerleşim arayüzü
+js/sym-core.js      simetrik yerleşim: ızgara, puan, tavlama (saf)
+js/sym-worker.js    aramayı arka planda paralel çalıştırır
+js/sym-ui.js        otomatik yerleşim arayüzü
+js/auto-core.js     ortak: ızgara noktaları, 3B girişim analizi (saf)
+js/auto-draw.js     yerleşim SVG çizimi (flanş ucu / karşı uç)
 js/core.js          tek daire: tarama, kısıtlar, sıralama (saf)
 js/draw.js          tek daire SVG çizimi
 js/ui.js            tek daire arayüzü

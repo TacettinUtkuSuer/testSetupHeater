@@ -4,22 +4,35 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Isıtıcı Yerleşim Aracı</title>
-  <meta name="description" content="3 fazlı U bükümlü boru ısıtıcı için otomatik bacak ve terminal yerleşimi: kovana sığma, büküm yarıçapı, 3B girişim ve terminal kaynak mesafesi.">
+  <meta name="description" content="3 fazlı boru ısıtıcı için 120° simetrik otomatik rezistans yerleşimi: en çok rezistans, en az üst üste büküm.">
   <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
   <header class="topbar">
     <nav class="nav"><a href="index.html" aria-current="page">Otomatik yerleşim</a><a href="tek-daire.html">Tek daire taraması</a></nav>
     <h1>Isıtıcı Yerleşim Aracı</h1>
-    <p class="sub">Kısıtları girin; araç bacakları kovana yerleştirir, elemanlara böler, bükümleri 3B çakışmasız dizer ve dışarı çıkan uçlar arasını en büyük yapar · birimler mm</p>
+    <p class="sub">Kovana en çok rezistansı 120° simetrik (L1 · L2 · L3) yerleştirir; faz uçları arası mesafeyi korur, üst üste binen bükümü en aza indirir · birimler mm</p>
   </header>
 
   <main class="layout">
     <aside class="panel inputs" aria-label="Girdiler">
-      <h2>Kısıtlar</h2>
-      <form id="form" novalidate autocomplete="off"></form>
+      <h2>Isıtıcı</h2>
+      <form id="form" novalidate autocomplete="off">
+        <div id="main-fields"></div>
+        <details class="adv">
+          <summary>Gelişmiş</summary>
+          <div id="adv-fields"></div>
+        </details>
+      </form>
+      <div class="actions">
+        <button type="button" id="btn-run" class="primary">Optimizasyonu sürdür</button>
+      </div>
       <div id="progress" class="progress" hidden><div></div></div>
       <p id="status-msg" class="status" role="status" aria-live="polite"></p>
+      <details class="adv">
+        <summary>Puan nasıl hesaplanır?</summary>
+        <p class="note" id="score-help"></p>
+      </details>
       <div class="actions">
         <button type="button" id="btn-reset">Varsayılanlara dön</button>
         <button type="button" id="btn-json-save">Parametreleri kaydet (JSON)</button>
@@ -45,25 +58,29 @@
       <dl id="detail" class="detail"></dl>
       <div class="sub-table">
         <div class="panel-head">
-          <h3>Elemanlar</h3>
+          <h3>Rezistanslar</h3>
           <div class="btn-row">
-            <button type="button" id="btn-legs">Bacak koordinatları (CSV)</button>
+            <button type="button" id="btn-legs">Delik / bacak koordinatları (CSV)</button>
             <button type="button" id="btn-bends">Büküm listesi (CSV)</button>
           </div>
         </div>
         <div class="table-wrap"><table id="elements"><thead></thead><tbody></tbody></table></div>
       </div>
-      <p class="note">Kat (K): aynı uçta üst üste binen bükümlerin sırası. K1 en kısa; her üst kat, altındaki büküm R + d + g_min kadar daha uzun bırakılır. Ek boy bu farkın toplamıdır.</p>
+      <p class="note">Kat (K): aynı uçta üst üste binen bükümlerin sırası. K1 en kısa; üstteki büküm, alttakinin R + d + boşluk kadar daha uzun bırakılır.</p>
     </section>
 
-    <section class="panel results" aria-label="Sonuçlar">
+    <section class="panel results" aria-label="Sıralama">
       <div class="panel-head">
-        <h2>Sonuçlar <span id="count" class="count"></span></h2>
+        <h2>Seçenekler <span id="count" class="count"></span></h2>
         <div class="btn-row">
-          <label class="check"><input type="checkbox" id="show-rejected"> Elenenleri göster</label>
+          <select id="rank-view" aria-label="Sıralama görünümü">
+            <option value="pareto">Her rezistans sayısı için en iyisi</option>
+            <option value="all">Tüm puan sıralaması</option>
+          </select>
           <button type="button" id="btn-csv">CSV indir</button>
         </div>
       </div>
+      <p class="note" style="margin:0 0 8px">Rezistans sayısı arttıkça bükümler üst üste binmeye başlar. Her satır o rezistans sayısı için bulunan en az binen, en düzenli yerleşimdir; birini seçin.</p>
       <div id="empty" class="empty" hidden></div>
       <div class="table-wrap">
         <table id="table">
@@ -74,6 +91,6 @@
     </section>
   </main>
 
-  <script type="module" src="js/auto-ui.js"></script>
+  <script type="module" src="js/sym-ui.js"></script>
 </body>
 </html>

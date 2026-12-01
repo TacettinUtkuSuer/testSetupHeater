@@ -324,6 +324,7 @@ export function analyze3D(grid, paths, c, Rof, withLevels = false) {
     m.set(bd.b, i);
   });
   let viol = 0;
+  let conf = 0; // üst üste binen (kat gerektiren) büküm çifti sayısı
   const n = bends.length;
   const above = Array.from({ length: n }, () => []);  // above[i]: i'nin üstünde kalması gerekenler
   const near = [];                                   // sıra serbest çakışan çiftler
@@ -342,9 +343,9 @@ export function analyze3D(grid, paths, c, Rof, withLevels = false) {
       const iCoversJ = covers(i, bj.a) || covers(i, bj.b);
       const jCoversI = covers(j, bi.a) || covers(j, bi.b);
       if (iCoversJ && jCoversI) { viol++; continue; }
-      if (iCoversJ) { above[j].push(i); indeg[i]++; continue; }
-      if (jCoversI) { above[i].push(j); indeg[j]++; continue; }
-      if (nearOf(grid, bi, bj, c)) near.push([i, j]);
+      if (iCoversJ) { above[j].push(i); indeg[i]++; conf++; continue; }
+      if (jCoversI) { above[i].push(j); indeg[j]++; conf++; continue; }
+      if (nearOf(grid, bi, bj, c)) { near.push([i, j]); conf++; }
     }
   }
   // Kahn: döngüde kalan bükümler girişimdir
@@ -358,7 +359,7 @@ export function analyze3D(grid, paths, c, Rof, withLevels = false) {
     for (const w of above[v]) if (--deg[w] === 0) q.push(w);
   }
   viol += n - order.length;
-  if (!withLevels) return { viol };
+  if (!withLevels) return { viol, conf };
 
   // Katlar: sıra serbest çiftleri topolojik sıraya göre yönlendir, en uzun yol ile yükseklik
   const rank = new Array(n).fill(n);
@@ -377,7 +378,7 @@ export function analyze3D(grid, paths, c, Rof, withLevels = false) {
       level[v] = Math.max(level[v], level[u] + 1);
     }
   }
-  return { viol, bends, height, level };
+  return { viol, conf, bends, height, level };
 }
 
 function evaluate(grid, paths, c, Rof) {
