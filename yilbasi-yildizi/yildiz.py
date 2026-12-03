@@ -11,19 +11,22 @@ from shapely import affinity
 from shapely.geometry import MultiPoint
 
 # ---- AYARLAR -------------------------------------------------
-R_OUT, R_IN = 75.0, 31.0      # yıldız dış / iç yarıçap
-Z_TIP, Z_VAL = 6.0, 3.0       # kol sırtı (uç) ve vadi kalınlığı -> açılı yüzeyler
-Z_APEX     = 12.0             # merkez tepe yüksekliği
-BOSS_R     = 24.0             # ortadaki logo madalyonu yarıçapı
-BOSS_H     = 12.0             # madalyon yüksekliği
-LOGO_H     = 2.2              # logo kabartma yüksekliği
-LOGO_SIZE  = 38.0             # logo boyu
-RIM, RIB   = 3.0, 2.0         # kafes dış çerçeve ve kaburga kalınlığı
-CELL_DIST  = 6.2              # kafes hücre büyüklüğü
+R_OUT, R_IN = 72.0, 30.0      # yıldız dış / iç yarıçap
+Z_TIP, Z_VAL = 5.5, 2.8       # kol sırtı (uç) ve vadi kalınlığı -> açılı yüzeyler
+Z_APEX     = 9.0              # merkez tepe yüksekliği
+TIP_ROUND, VAL_ROUND = 3.0, 2.5   # uç ve iç köşe yuvarlama (mm)
+BOSS_R_BOT, BOSS_R_TOP = 26.0, 19.5   # konik madalyon alt / üst yarıçapı
+BOSS_H     = 13.0             # madalyon yüksekliği
+LOGO_H     = 2.0              # logo kabartma yüksekliği
+LOGO_SIZE  = 30.0             # logo boyu
+RING_R, RING_W, RING_H = 18.0, 0.9, 1.0   # madalyon çerçeve halkası
+RIM, RIB   = 3.0, 1.8         # kafes dış çerçeve ve kaburga kalınlığı
+CELL_DIST  = 7.5              # kafes hücre büyüklüğü
+CELL_ROUND = 1.1              # hücre köşe yuvarlama
 BORE_D     = 8.0              # ağaç ucu delik çapı  <-- ağacına göre değiştir
-WALL       = 2.0              # soket duvar kalınlığı
-SOCKET_LEN = 30.0             # sapın yıldız çentiğinden aşağı uzunluğu
-SEED       = 7
+WALL       = 1.8              # soket duvar kalınlığı
+SOCKET_LEN = 32.0             # sapın yıldız çentiğinden aşağı uzunluğu
+SEED       = 11
 # --------------------------------------------------------------
 
 def star_pts(r_out, r_in):
@@ -73,36 +76,53 @@ body = trimesh.Trimesh(V, F, process=True)
 trimesh.repair.fix_normals(body)
 assert body.is_watertight
 
-star2d = Polygon(P)
-boss = trimesh.creation.cylinder(BOSS_R, BOSS_H, sections=96); boss.apply_translation([0, 0, BOSS_H / 2])
+star2d = Polygon(P).buffer(-TIP_ROUND).buffer(TIP_ROUND).buffer(VAL_ROUND).buffer(-VAL_ROUND)
+body = trimesh.boolean.intersection([body, ext(star2d, 40, -5)], engine="manifold")
+boss = trimesh.creation.cone(1, 1)  # yer tutucu
+prof = [(0, 0), (BOSS_R_BOT, 0), (BOSS_R_TOP + 1.2, BOSS_H - 1.2), (BOSS_R_TOP, BOSS_H), (0, BOSS_H)]
+boss = trimesh.creation.revolve(prof, sections=120)
+BOSS_R = BOSS_R_BOT
+boss = trimesh.boolean.intersection([boss, ext(star2d, 40, -5)], engine="manifold")
 logo = logo_polygon("logo.png", LOGO_SIZE)
-assert Point(0, 0).buffer(BOSS_R - 1.5).contains(logo), "logo madalyona sığmıyor"
+assert Point(0, 0).buffer(RING_R - 1.2).contains(logo), "logo halkaya sığmıyor, LOGO_SIZE küçült"
 logo_m = ext(logo, LOGO_H, BOSS_H - 0.3)
+ring = ext(Point(0, 0).buffer(RING_R + RING_W / 2, 120).difference(Point(0, 0).buffer(RING_R - RING_W / 2, 120)), RING_H, BOSS_H - 0.3)
 
 # ---- 2) Voronoi kafes (sadece kollarda) -----------------------------
 rng = np.random.default_rng(SEED)
-zone = star2d.buffer(-RIM).difference(Point(0, 0).buffer(BOSS_R + RIB + 1.5))
-zone = zone.difference(box(-(11 + RIM), -R_OUT, 11 + RIM, -R_IN * 0.4))  # sap bölgesi korunur
+zone = star2d.buffer(-RIM).difference(Point(0, 0).buffer(BOSS_R + RIB))
+zone = zone.difference(box(-(10 + RIM), -R_OUT, 10 + RIM, -R_IN * 0.4))  # sap bölgesi korunur
 seeds = []
 minx, miny, maxx, maxy = zone.bounds
 for _ in range(40000):
     p = Point(rng.uniform(minx, maxx), rng.uniform(miny, maxy))
     if zone.contains(p) and all(math.hypot(p.x - s[0], p.y - s[1]) > CELL_DIST for s in seeds):
         seeds.append((p.x, p.y))
-vor = voronoi_diagram(MultiPoint(seeds), envelope=star2d.buffer(30))
+def cells_of(pts):
+    v = voronoi_diagram(MultiPoint(pts), envelope=star2d.buffer(40))
+    out = []
+    for p in pts:
+        for cell in v.geoms:
+            if cell.contains(Point(p)):
+                out.append(cell.intersection(zone)); break
+    return out
+for _ in range(8):                      # Lloyd gevşetme: hücreler eşitlenir
+    new = []
+    for p, c in zip(seeds, cells_of(seeds)):
+        new.append((c.centroid.x, c.centroid.y) if (not c.is_empty and c.area > 1) else p)
+    seeds = new
 cuts = []
-for cell in vor.geoms:
-    c = cell.intersection(zone).buffer(-RIB / 2, join_style="mitre")
-    c = c.buffer(-0.8).buffer(0.8 + 0.0)         # köşeleri yumuşat
-    c = c.buffer(0.8).buffer(-0.8)
+for c in cells_of(seeds):
+    c = c.buffer(-RIB / 2, join_style="mitre").buffer(-CELL_ROUND).buffer(CELL_ROUND)
     for g in (c.geoms if hasattr(c, "geoms") else [c]):
-        if g.area > 14: cuts.append(g.simplify(0.15))
-cut_mesh = ext(unary_union(cuts), 40, -5)
+        if g.area > 12: cuts.append(g.simplify(0.1))
+cut_mesh_poly = unary_union(cuts)
+cut_mesh = ext(cut_mesh_poly, 40, -5)
 print("kafes hücresi:", len(cuts))
 
 mesh = union([body, boss])
 mesh = diff(mesh, cut_mesh)
-mesh = union([mesh, logo_m])
+mesh = union([mesh, logo_m, ring])
 
 # ---- 3) sap / soket (teardrop delik -> desteksiz) -----------------------
 rr = BORE_D / 2
@@ -119,7 +139,8 @@ def along_y(poly2d, y0, y1):          # (x,z) kesitini y ekseni boyunca uzat
     m.apply_transform(trimesh.transformations.rotation_matrix(math.pi / 2, [1, 0, 0]))
     m.apply_translation([0, y1, 0])
     return m
-sock = along_y(outer2d, y_end, -(BOSS_R - 2))
+collar2d = affinity.translate(teardrop(rr + WALL + 1.3), 0, zc).union(box(-(rr + WALL + 1.3), 0, rr + WALL + 1.3, zc)).buffer(0).simplify(0.02)
+sock = union([along_y(outer2d, y_end, -(BOSS_R - 3)), along_y(collar2d, y_end, y_end + 4.0)])
 bore = along_y(affinity.translate(teardrop(rr), 0, zc), y_end - 1, y_end + SOCKET_LEN - 3)
 mesh = union([mesh, sock])
 mesh = diff(mesh, bore)
